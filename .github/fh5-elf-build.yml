@@ -1,0 +1,135 @@
+name: Build FH5 PS5-MVFG ELF
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "native/m3b3/fh5_profile.h"
+      - "native/m3b3/fh5_rtti_resolver.inc"
+      - "native/m3b3/fh5_upscale_adapter.inc"
+      - "native/m3b3/fh5_runtime_binder.inc"
+      - "native/m3b3/loop_label_inline.inc"
+      - "native/m3b3/post_rcas.inc"
+      - "native/m3b3/build-lsfg.sh"
+      - ".github/workflows/fh5-elf-build.yml"
+  workflow_dispatch:
+    inputs:
+      fsr4_bundle_url:
+        description: "Optional URL to tar.gz containing student/, teacher/, and exp_spv/ for gen_f4_h.py"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 18 and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 zlib1g-dev unzip curl
+
+      - name: Clone PS5SX2 and prepare toolchain
+        run: |
+          export PATH=/usr/lib/llvm-18/bin:$PATH
+          git clone --depth 1 https://github.com/Swordpdf/PS5SX2 toolchain/PS5SX2
+          bash toolchain/setup.sh
+
+      - name: Stage FSR4 F4 inputs and generate fsr4_f4_data.h
+        env:
+          FSR4_BUNDLE_URL: ${{ inputs.fsr4_bundle_url || vars.FSR4_BUNDLE_URL }}
+        run: |
+          export PATH=/usr/lib/llvm-18/bin:$PATH
+          DATA_H="native/m3b3/fsr4/fsr4_f4_data.h"
+          GEN_PY="native/m3b3/fsr4/gen_f4_h.py"
+          STAGE_DIR="/tmp/f4_inputs"
+          if [ -f "$DATA_H" ]; then
+            echo "Using existing $DATA_H"
+            echo "FSR4_READY=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -n "${FSR4_BUNDLE_URL:-}" ]; then
+            mkdir -p "$STAGE_DIR"
+            curl -fsSL "$FSR4_BUNDLE_URL" -o /tmp/f4_bundle.tar.gz
+            tar -xzf /tmp/f4_bundle.tar.gz -C "$STAGE_DIR"
+          fi
+          if [ -f "$GEN_PY" ] && [ -d "$STAGE_DIR/student" ] && [ -d "$STAGE_DIR/teacher" ] && [ -d "$STAGE_DIR/exp_spv" ]; then
+            python3 -I "$GEN_PY" "$STAGE_DIR/student" "$STAGE_DIR/teacher" "$STAGE_DIR/exp_spv" "$DATA_H"
+            echo "FSR4_READY=1" >> "$GITHUB_ENV"
+          else
+            echo "FSR4 F4 student/teacher/exp_spv inputs not present; disabling G6_FSR4_F4 for this run."
+            echo "FSR4_READY=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build module and FH5 adapter ELF
+        run: |
+          export PATH=/usr/lib/llvm-18/bin:$PATH
+          sed -i 's/\r$//' toolchain/*.sh native/m3b3/*.sh 2>/dev/null || true
+          . toolchain/env.sh
+          export G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1
+          if [ "${FSR4_READY:-0}" = "1" ]; then
+            export G6_FSR4_F4=1
+          else
+            export G6_FSR4_F4=0
+          fi
+          if grep -q 'set -o pipefail' native/m3b3/setup.sh && ! head -n1 native/m3b3/setup.sh | grep -q 'bash'; then
+            sed -i '1i #!/usr/bin/env bash' native/m3b3/setup.sh
+          fi
+          /usr/bin/env bash -o pipefail -c 'set -e; source native/m3b3/setup.sh' 2>/dev/null || /usr/bin/env bash native/m3b3/setup.sh
+          for inc in cgprobe.inc cgp_scan.h volres.h fg_down.h tc_switch.h fh5_runtime_binder.inc fh5_rtti_resolver.inc fh5_upscale_adapter.inc fh5_profile.h; do
+            src=""
+            for cand in "native/m3b3/$inc" "native/one/$inc" "tests/$inc" "toolchain/$inc" "/tmp/$inc"; do
+              if [ -f "$cand" ]; then src="$cand"; break; fi
+            done
+            if [ -n "$src" ]; then
+              cp -f "$src" "/tmp/$inc"
+            elif [ ! -f "/tmp/$inc" ]; then
+              printf '/* CI stub for missing %s */\n#pragma once\n' "$inc" > "/tmp/$inc"
+            fi
+          done
+          if [ -f /tmp/fsr3.inc ] && ! grep -q 'g_fsr3_sw_tried' /tmp/fsr3.inc; then
+            python3 - <<'PY'
+from pathlib import Path
+p = Path('/tmp/fsr3.inc')
+text = p.read_text(errors='ignore')
+if 'g_fsr3_sw_tried' not in text:
+    anchor = 'static bool g_fsr3_tried'
+    idx = text.find(anchor)
+    if idx != -1:
+        line_end = text.find('\n', idx)
+        if line_end != -1:
+            text = text[:line_end+1] + 'static bool g_fsr3_sw_tried = false;\n' + text[line_end+1:]
+    else:
+        text = 'static bool g_fsr3_sw_tried = false;\n' + text
+    p.write_text(text)
+PY
+          fi
+          bash native/m3b3/build-lsfg.sh > toolchain/module-build.log 2>&1 || { grep -n -C 2 "error:" toolchain/module-build.log | head -60; exit 1; }
+          cp /tmp/g6mod/lsfg/mod-native.elf native/m3b3/vk.bin
+          (cd native/m3b3 && "$LLD" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
+          ls -lh /tmp/g6mod/lsfg/mod-native.elf native/m3b3/vk.bin
+
+      - name: Build payload (if present)
+        run: |
+          export PATH=/usr/lib/llvm-18/bin:$PATH
+          if [ -f native/one/build.sh ]; then
+            VARIANT=120 TESTER=1 bash native/one/build.sh
+            ls -lh native/one/ps5-fg-tester.elf
+          else
+            echo "native/one/build.sh not present; skipping tester ELF"
+          fi
+
+      - name: Upload ELF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps5-mvfg-fh5-elf
+          path: |
+            /tmp/g6mod/lsfg/mod-native.elf
+            native/one/ps5-fg-tester.elf
+          if-no-files-found: error
