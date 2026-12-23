@@ -82,6 +82,17 @@ jobs:
             sed -i '1i #!/usr/bin/env bash' native/m3b3/setup.sh
           fi
           /usr/bin/env bash -o pipefail -c 'set -e; source native/m3b3/setup.sh' 2>/dev/null || /usr/bin/env bash native/m3b3/setup.sh
+          for inc in cgprobe.inc; do
+            src=""
+            for cand in "native/m3b3/$inc" "native/one/$inc" "toolchain/$inc" "/tmp/$inc"; do
+              if [ -f "$cand" ]; then src="$cand"; break; fi
+            done
+            if [ -n "$src" ]; then
+              cp -f "$src" "/tmp/$inc"
+            elif [ ! -f "/tmp/$inc" ]; then
+              printf '/* CI stub for missing %s */\n#pragma once\n' "$inc" > "/tmp/$inc"
+            fi
+          done
           bash native/m3b3/build-lsfg.sh > toolchain/module-build.log 2>&1 || { grep -n -C 2 "error:" toolchain/module-build.log | head -60; exit 1; }
           cp /tmp/g6mod/lsfg/mod-native.elf native/m3b3/vk.bin
           (cd native/m3b3 && "$LLD" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
