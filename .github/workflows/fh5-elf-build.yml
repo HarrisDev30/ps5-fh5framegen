@@ -82,7 +82,7 @@ jobs:
             sed -i '1i #!/usr/bin/env bash' native/m3b3/setup.sh
           fi
           /usr/bin/env bash -o pipefail -c 'set -e; source native/m3b3/setup.sh' 2>/dev/null || /usr/bin/env bash native/m3b3/setup.sh
-          for inc in cgprobe.inc cgp_scan.h volres.h fg_down.h fh5_runtime_binder.inc fh5_rtti_resolver.inc fh5_upscale_adapter.inc fh5_profile.h; do
+          for inc in cgprobe.inc cgp_scan.h volres.h fg_down.h tc_switch.h fh5_runtime_binder.inc fh5_rtti_resolver.inc fh5_upscale_adapter.inc fh5_profile.h; do
             src=""
             for cand in "native/m3b3/$inc" "native/one/$inc" "tests/$inc" "toolchain/$inc" "/tmp/$inc"; do
               if [ -f "$cand" ]; then src="$cand"; break; fi
@@ -94,7 +94,21 @@ jobs:
             fi
           done
           if [ -f /tmp/fsr3.inc ] && ! grep -q 'g_fsr3_sw_tried' /tmp/fsr3.inc; then
-            sed -i 's/static bool g_fsr3_tried = false;/static bool g_fsr3_tried = false;\nstatic bool g_fsr3_sw_tried = false;/' /tmp/fsr3.inc
+            python3 - <<'PY'
+from pathlib import Path
+p = Path('/tmp/fsr3.inc')
+text = p.read_text(errors='ignore')
+if 'g_fsr3_sw_tried' not in text:
+    anchor = 'static bool g_fsr3_tried'
+    idx = text.find(anchor)
+    if idx != -1:
+        line_end = text.find('\n', idx)
+        if line_end != -1:
+            text = text[:line_end+1] + 'static bool g_fsr3_sw_tried = false;\n' + text[line_end+1:]
+    else:
+        text = 'static bool g_fsr3_sw_tried = false;\n' + text
+    p.write_text(text)
+PY
           fi
           bash native/m3b3/build-lsfg.sh > toolchain/module-build.log 2>&1 || { grep -n -C 2 "error:" toolchain/module-build.log | head -60; exit 1; }
           cp /tmp/g6mod/lsfg/mod-native.elf native/m3b3/vk.bin
