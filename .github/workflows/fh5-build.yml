@@ -1,4 +1,4 @@
-﻿name: fh5 adapter check
+name: fh5 adapter check
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
 
       - name: Compile-check FH5 profile, RTTI resolver, and upscale adapter (host)
         run: |
-          gcc -x c -std=c11 -Wall -Wextra -Werror -Inative/m3b3 -lm -o /tmp/fh5_check - << 'EOF'
+          gcc -x c -std=c11 -Wall -Wextra -Werror -Inative/m3b3 - -o /tmp/fh5_check -lm << 'EOF'
           #include "fh5_upscale_adapter.inc"
           #include <stdio.h>
           #include <string.h>
