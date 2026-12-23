@@ -7,12 +7,14 @@ on:
       - "native/m3b3/fh5_profile.h"
       - "native/m3b3/fh5_rtti_resolver.inc"
       - "native/m3b3/fh5_upscale_adapter.inc"
+      - "native/m3b3/fh5_runtime_binder.inc"
       - ".github/workflows/fh5-build.yml"
   pull_request:
     paths:
       - "native/m3b3/fh5_profile.h"
       - "native/m3b3/fh5_rtti_resolver.inc"
       - "native/m3b3/fh5_upscale_adapter.inc"
+      - "native/m3b3/fh5_runtime_binder.inc"
       - ".github/workflows/fh5-build.yml"
 
 permissions:
@@ -25,23 +27,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compile-check FH5 profile, RTTI resolver, and upscale adapter (host)
+      - name: Compile-check FH5 profile, RTTI resolver, upscale adapter, and runtime binder (host)
         run: |
           gcc -x c -std=c11 -Wall -Wextra -Werror -Inative/m3b3 - -o /tmp/fh5_check -lm << 'EOF'
-          #include "fh5_upscale_adapter.inc"
+          #include "fh5_runtime_binder.inc"
           #include <stdio.h>
           #include <string.h>
           int main(void) {
               const char mock_img[] = "AllowDynamicResolution FrameDynamicResolutionMode UpscaleMethod FSR2Mode FSR2Sharpness MipLODBias";
-              fh5_rtti_table_t rtti;
-              int found = fh5_rtti_resolve(&rtti, (uintptr_t)mock_img, sizeof(mock_img));
-              fh5_scale_state_t s = {0};
-              fh5_read_scale_flags(&s, NULL);
+              fh5_runtime_ctx_t ctx;
+              int found = fh5_runtime_init(&ctx, (uintptr_t)mock_img, sizeof(mock_img));
+              fh5_tick(&ctx);
               float bias = fh5_compute_lod_bias(1920u, 2560u);
-              printf("FH5 default: %ux%u -> %ux%u, bias=%.4f, rtti_found=%d\n",
-                     s.render_w, s.render_h, s.output_w, s.output_h, bias, found);
-              fh5_apply_scale_state(&s, &rtti);
-              return found == 6 ? 0 : 1;
+              int reset = fh5_consume_lsfg_reset(&ctx);
+              printf("FH5 default: %ux%u -> %ux%u, bias=%.4f, rcas=%.2f, rtti_ready=%d, resolved=%d, ticks=%llu, reset=%d\n",
+                     ctx.scale.render_w, ctx.scale.render_h,
+                     ctx.scale.output_w, ctx.scale.output_h,
+                     bias, ctx.rcas_sharpness,
+                     ctx.rtti_ready, ctx.rtti.resolved_count,
+                     (unsigned long long)ctx.tick_count, reset);
+              return (found == 6 && ctx.rtti_ready == 1 && ctx.rtti.resolved_count == 6 && ctx.tick_count == 1) ? 0 : 1;
           }
           EOF
           /tmp/fh5_check

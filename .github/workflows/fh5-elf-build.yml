@@ -1,0 +1,57 @@
+name: fh5 ps5 elf build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "native/m3b3/fh5_profile.h"
+      - "native/m3b3/fh5_rtti_resolver.inc"
+      - "native/m3b3/fh5_upscale_adapter.inc"
+      - "native/m3b3/fh5_runtime_binder.inc"
+      - ".github/workflows/fh5-elf-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-elf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
+
+      - name: Build PS5 ELF (or run host sanity check if SDK/toolchain unavailable)
+        run: |
+          if [ -x ./build-lsfg.sh ]; then
+            ./build-lsfg.sh
+          elif [ -f ./Makefile ]; then
+            make
+          else
+            echo "No root build-lsfg.sh or Makefile; running FH5 host sanity check."
+            gcc -x c -std=c11 -Wall -Wextra -Werror -Inative/m3b3 - -o /tmp/fh5_check -lm << 'EOF'
+          #include "fh5_runtime_binder.inc"
+          #include <stdio.h>
+          int main(void) {
+              const char mock_img[] = "AllowDynamicResolution FrameDynamicResolutionMode UpscaleMethod FSR2Mode FSR2Sharpness MipLODBias";
+              fh5_runtime_ctx_t ctx;
+              int found = fh5_runtime_init(&ctx, (uintptr_t)mock_img, sizeof(mock_img));
+              fh5_tick(&ctx);
+              return (found == 6 && ctx.rtti_ready == 1 && ctx.rtti.resolved_count == 6 && ctx.tick_count == 1) ? 0 : 1;
+          }
+          EOF
+            /tmp/fh5_check
+          fi
+
+      - name: Upload ELF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fh5-ps5-elf
+          path: "**/*.elf"
+          if-no-files-found: warn
