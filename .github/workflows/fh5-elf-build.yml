@@ -82,9 +82,9 @@ jobs:
             sed -i '1i #!/usr/bin/env bash' native/m3b3/setup.sh
           fi
           /usr/bin/env bash -o pipefail -c 'set -e; source native/m3b3/setup.sh' 2>/dev/null || /usr/bin/env bash native/m3b3/setup.sh
-          for inc in cgprobe.inc cgp_scan.h volres.h; do
+          for inc in cgprobe.inc cgp_scan.h volres.h fg_down.h; do
             src=""
-            for cand in "native/m3b3/$inc" "native/one/$inc" "toolchain/$inc" "/tmp/$inc"; do
+            for cand in "native/m3b3/$inc" "native/one/$inc" "tests/$inc" "toolchain/$inc" "/tmp/$inc"; do
               if [ -f "$cand" ]; then src="$cand"; break; fi
             done
             if [ -n "$src" ]; then
