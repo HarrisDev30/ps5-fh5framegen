@@ -1,0 +1,47 @@
+﻿name: fh5 adapter check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "native/m3b3/fh5_profile.h"
+      - "native/m3b3/fh5_rtti_resolver.inc"
+      - "native/m3b3/fh5_upscale_adapter.inc"
+      - ".github/workflows/fh5-build.yml"
+  pull_request:
+    paths:
+      - "native/m3b3/fh5_profile.h"
+      - "native/m3b3/fh5_rtti_resolver.inc"
+      - "native/m3b3/fh5_upscale_adapter.inc"
+      - ".github/workflows/fh5-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  fh5-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile-check FH5 profile, RTTI resolver, and upscale adapter (host)
+        run: |
+          gcc -x c -std=c11 -Wall -Wextra -Werror -Inative/m3b3 -lm -o /tmp/fh5_check - << 'EOF'
+          #include "fh5_upscale_adapter.inc"
+          #include <stdio.h>
+          #include <string.h>
+          int main(void) {
+              const char mock_img[] = "AllowDynamicResolution FrameDynamicResolutionMode UpscaleMethod FSR2Mode FSR2Sharpness MipLODBias";
+              fh5_rtti_table_t rtti;
+              int found = fh5_rtti_resolve(&rtti, (uintptr_t)mock_img, sizeof(mock_img));
+              fh5_scale_state_t s = {0};
+              fh5_read_scale_flags(&s, NULL);
+              float bias = fh5_compute_lod_bias(1920u, 2560u);
+              printf("FH5 default: %ux%u -> %ux%u, bias=%.4f, rtti_found=%d\n",
+                     s.render_w, s.render_h, s.output_w, s.output_h, bias, found);
+              fh5_apply_scale_state(&s, &rtti);
+              return found == 6 ? 0 : 1;
+          }
+          EOF
+          /tmp/fh5_check
