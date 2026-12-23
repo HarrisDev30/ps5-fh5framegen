@@ -32,16 +32,17 @@ jobs:
       - name: Check PS5 SDK/toolchain and build ELF
         env:
           PS5_PAYLOAD_SDK: ${{ vars.PS5_PAYLOAD_SDK }}
-          NAT:${{ vars.NAT }}
+          NAT: ${{ vars.NAT }}
           HERE_ORBIS: ${{ vars.HERE_ORBIS }}
-          VULKAN_INC:${{ vars.VULKAN_INC }}
+          VULKAN_INC: ${{ vars.VULKAN_INC }}
         run: |
           if [ ! -f native/m3b3/build-lsfg.sh ]; then
-            echo "::error::native/m3b3/build-lsfg.sh not found"
+            echo "ERROR: native/m3b3/build-lsfg.sh not found"
             exit 1
           fi
-          if [ -z "${PS5_PAYLOAD_SDK:-}" ] \vert{}\vert{} [ ! -d "${PS5_PAYLOAD_SDK}" ]; then
-            echo "::error::PS5_PAYLOAD_SDK is not configured on this runner. Configure PS5_PAYLOAD_SDK, NAT, HERE_ORBIS, and VULKAN_INC (or use a self-hosted runner with the PS5 toolchain installed) to run native/m3b3/build-lsfg.sh."
+          if [ -z "${PS5_PAYLOAD_SDK:-}" ] || [ ! -d "${PS5_PAYLOAD_SDK}" ]; then
+            echo "ERROR: PS5_PAYLOAD_SDK is not configured on this runner."
+            echo "Set PS5_PAYLOAD_SDK, NAT, HERE_ORBIS, and VULKAN_INC (or use a self-hosted runner)."
             exit 1
           fi
           chmod +x native/m3b3/build-lsfg.sh
